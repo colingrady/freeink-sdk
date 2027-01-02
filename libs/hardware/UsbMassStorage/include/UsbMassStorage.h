@@ -54,8 +54,9 @@ class UsbMassStorage {
   // verdict. Suspend must not end a mounted session; prefer a physical VBUS
   // reading where the board has one.
   bool hostSuspended() const;
-  // Soft-disconnect the USB device from the host. Call from application/task
-  // context, never from an MSC callback; end() still owns final teardown.
+  // A successful soft disconnect reports Disconnected even if the USB stack
+  // still reports a mount. Call from task context outside MSC callbacks.
+  // Call end() to drain and flush before using the block device again.
   bool disconnectHost() const;
 
   // Called by the TinyUSB callbacks to publish the most recent host event.
@@ -71,6 +72,7 @@ class UsbMassStorage {
   // best-effort byte-sized write.
   mutable std::atomic<UsbMassStorageState> _state{UsbMassStorageState::Idle};
   mutable std::atomic<bool> _hostSeen{false};
+  mutable std::atomic<bool> _softDisconnected{false};
   bool _active = false;
 };
 
