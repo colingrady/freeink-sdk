@@ -210,6 +210,7 @@ bool UsbMassStorage::begin(FsBlockDeviceInterface* dev) {
   gOwner = this;
   _state.store(UsbMassStorageState::WaitingForHost);
   _hostSeen.store(false);
+  _softDisconnected.store(false);
   _active = true;
   gAccepting.store(true);
   return true;
@@ -243,6 +244,7 @@ UsbMassStorageState UsbMassStorage::state() const {
   if (!_active) return UsbMassStorageState::Idle;
   const auto current = _state.load();
   if (current == UsbMassStorageState::Ejected) return current;
+  if (_softDisconnected.load()) return UsbMassStorageState::Disconnected;
 
   if (!tud_mounted()) {
     return _hostSeen.load() ? UsbMassStorageState::Disconnected : UsbMassStorageState::WaitingForHost;
@@ -266,10 +268,15 @@ bool UsbMassStorage::hostConnected() const {
 bool UsbMassStorage::disconnectHost() const {
   if (!_active) return false;
   gAccepting.store(false);
-  return tud_disconnect();
+  if (!tud_disconnect()) return false;
+  // TinyUSB may retain its mounted flag after the pull-up is disabled.
+  _softDisconnected.store(true);
+  return true;
 }
 
-bool UsbMassStorage::hostSuspended() const { return _active && tud_mounted() && tud_suspended(); }
+bool UsbMassStorage::hostSuspended() const {
+  return _active && !_softDisconnected.load() && tud_mounted() && tud_suspended();
+}
 
 void UsbMassStorage::markAccessed() const {
   auto current = _state.load();

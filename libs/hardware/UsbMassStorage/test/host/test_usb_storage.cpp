@@ -16,11 +16,12 @@
 std::atomic<bool> mounted{true};
 std::atomic<bool> suspended{false};
 std::atomic<unsigned> disconnects{0};
+bool disconnectOk = true;
 extern "C" bool tud_mounted() { return mounted; }
 extern "C" bool tud_suspended() { return suspended; }
 extern "C" bool tud_disconnect() {
   ++disconnects;
-  return true;
+  return disconnectOk;
 }
 
 struct Card final : FsBlockDeviceInterface {
@@ -191,6 +192,28 @@ int main() {
   assert(USBMSC::ends == 0);
   assert(USBMSC::write(0, 0, payload.data(), payload.size()) == -1);
   assert(!USBMSC::startStop(0, false, true));
+  // Model a stale TinyUSB mount after a cable pull and soft disconnect.
+  assert(storage.begin(&card));
+  suspended = true;
+  disconnectOk = false;
+  assert(!storage.disconnectHost());
+  assert(storage.state() == freeink::UsbMassStorageState::Connected);
+  assert(storage.hostSuspended());
+  disconnectOk = true;
+  assert(storage.disconnectHost());
+  assert(storage.active());
+  assert(storage.state() == freeink::UsbMassStorageState::Disconnected);
+  assert(!storage.hostConnected());
+  assert(!storage.hostSuspended());
+  assert(USBMSC::write(0, 0, payload.data(), payload.size()) == -1);
+  card.syncOk = false;
+  assert(!storage.end());
+  assert(storage.active());
+  assert(storage.state() == freeink::UsbMassStorageState::Disconnected);
+  card.syncOk = true;
+  assert(storage.end());
+  suspended = false;
+
   Card differentCapacity;
   differentCapacity.sectors = 2;
   assert(!storage.begin(&differentCapacity));
@@ -201,5 +224,5 @@ int main() {
   assert(storage.state() == freeink::UsbMassStorageState::Connected);
   assert(storage.end());
   std::cout << "PASS: batched checked writes, latched errors, flush retry, "
-               "suspend ownership, I/O drain and capacity retry\n";
+               "suspend ownership, soft disconnect, I/O drain and capacity retry\n";
 }
